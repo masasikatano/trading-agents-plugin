@@ -63,7 +63,7 @@ For TSE-listed inverse / double-inverse index ETFs (1360 N225 -2x, 1356 TOPIX -2
 /inverse-index-etf-jp 1356 Grok
 ```
 
-This uses `scripts/fetch_inverse_index_etf_data.py` (yfinance only, no API key): ETF technicals, underlying index trend + 20-day tracking check, cost/structure (expense, leverage decay), news, and macro. Individual-stock fundamentals are intentionally excluded; short-term trade / hedge use is assumed.
+This uses `scripts/fetch_inverse_index_etf_data.py` (yfinance + optional FRED regime macro): ETF technicals, underlying index trend + 20-day tracking check, cost/structure (expense, leverage decay), news, and macro. Individual-stock fundamentals are intentionally excluded; short-term trade / hedge use is assumed.
 
 ### US-index inverse ETFs (`inverse-index-etf-us`)
 
@@ -83,9 +83,9 @@ For TSE-listed US-index leverage (bull 2x) ETFs (2869 = NASDAQ100 leverage, 2237
 /leverage-index-etf-us 2237 Grok
 ```
 
-This uses `scripts/fetch_us_leverage_etf_data.py` (yfinance only, no API key), mirroring `inverse-index-etf-us`: the underlying index is NASDAQ100 (`^NDX`, fallback `QQQ`) or S&P500 (`^GSPC`, fallback `SPY`), macro covers both US indices plus the US 10Y, USD/JPY, and oil. Tickers are passed bare (`2869`) and normalized to `2869.T` internally. Expense ratios (0.825% for 2869, 0.803% for 2237, tax-inclusive) are verified against JPX official docs as of 2026-11-22 — re-verify if the issuer revises fees. Note the TSE/US session time-lag: the prior US session's move is priced in the next TSE session. Daily-rebalanced +2x funds decay in range-bound markets, so trend-following, short-to-medium holding periods are assumed.
+This uses `scripts/fetch_us_leverage_etf_data.py` (yfinance + optional FRED regime macro), mirroring `inverse-index-etf-us`: the underlying index is NASDAQ100 (`^NDX`, fallback `QQQ`) or S&P500 (`^GSPC`, fallback `SPY`), macro covers both US indices plus the US 10Y, USD/JPY, and oil. Tickers are passed bare (`2869`) and normalized to `2869.T` internally. Expense ratios (0.825% for 2869, 0.803% for 2237, tax-inclusive) are verified against JPX official docs as of 2026-11-22 — re-verify if the issuer revises fees. Note the TSE/US session time-lag: the prior US session's move is priced in the next TSE session. Daily-rebalanced +2x funds decay in range-bound markets, so trend-following, short-to-medium holding periods are assumed.
 
-This uses `scripts/fetch_us_inverse_etf_data.py` (yfinance only, no API key), mirroring `inverse-index-etf-jp`: the underlying index is NASDAQ100 (`^NDX`, fallback `QQQ`) or S&P500 (`^GSPC`, fallback `SPY`), macro covers both US indices plus the US 10Y, USD/JPY, and oil. Tickers are passed bare (`2870`) and normalized to `2870.T` internally. Expense ratios (0.55%) are fallback-static — verify against the issuer factsheet before sizing. Note the TSE/US session time-lag: the prior US session's move is priced in the next TSE session.
+This uses `scripts/fetch_us_inverse_etf_data.py` (yfinance + optional FRED regime macro), mirroring `inverse-index-etf-jp`: the underlying index is NASDAQ100 (`^NDX`, fallback `QQQ`) or S&P500 (`^GSPC`, fallback `SPY`), macro covers both US indices plus the US 10Y, USD/JPY, and oil. Tickers are passed bare (`2870`) and normalized to `2870.T` internally. Expense ratios (0.55%) are fallback-static — verify against the issuer factsheet before sizing. Note the TSE/US session time-lag: the prior US session's move is priced in the next TSE session.
 
 ### US Treasury bond ETFs (`bond-etf-analysis`)
 
@@ -136,7 +136,7 @@ Phase 6:               Full report saved to reports/{date}_{ticker}_{engine}.md
 
 Data sources:
 - US tickers: [yfinance](https://github.com/ranaroussi/yfinance) only — no API key required.
-- Bond ETFs: yfinance (prices, fund data, dividends, news) + FRED API for the Treasury curve (optional key).
+- Bond ETFs: yfinance (prices, fund data, dividends, news) + FRED / ALFRED (vintage-capped macro indicators + Treasury curve, optional key) — without the key, rates fall back to yfinance with a warning.
 - Japan tickers: J-Quants API v2 (prices/financials, plus short-sale-report / margin-interest for short positioning — Standard plan or higher required; unavailable on the current plan and reported as such), yfinance (news, indices, recent-price gap fill), BOJ time-series API, Japanese MOF JGB CSV, and optional FRED API for cross-checking Japanese rates.
 
 ## What each analyst covers
@@ -146,7 +146,7 @@ Data sources:
 | **Technical** | EMA10/SMA50/SMA200 trend, RSI14, MACD, Bollinger Bands, ATR, key support/resistance |
 | **News** | Top headlines, sentiment, sector tailwinds/headwinds, earnings signals |
 | **Fundamentals** | P/E, forward P/E, PEG, P/B, revenue/earnings growth, margins, ROE, FCF, D/E ratio, current ratio, beta, short ratio, short interest / short positioning, quarterly income/balance sheet statements, analyst consensus |
-| **Macro** | S&P 500, 10Y Treasury, gold, oil news — geopolitical/monetary policy signals (US); Nikkei 225, USD/JPY, BOJ policy rate, JGB 10Y, US 10Y, oil (JP) |
+| **Macro** | 6 blocks (growth/labor, inflation, policy/rates, curve, credit, vol) with period + known_as_of per figure; US: full FRED block + S&P 500, 10Y, gold, oil; JP: US block compressed + BOJ policy rate, JGB 10Y (MOF primary), USD/JPY; bond: rates + real-economy/credit/vol indicators; inverse/leverage ETFs: lightweight regime read (RISK-ON/OFF/NEUTRAL) |
 | **Bull** | Strongest buy case using all Phase 1 data |
 | **Bear** | Directly rebuts Bull's specific claims with data |
 | **Aggressive Risk** | Champions the high-reward side — pushes back against overcaution and highlights upside optionality |
