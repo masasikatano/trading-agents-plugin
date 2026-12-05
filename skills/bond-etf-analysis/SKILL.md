@@ -38,29 +38,21 @@ End with exactly: TECHNICAL SIGNAL: BULLISH, BEARISH, or NEUTRAL
 **Subagent 2 — Rates & Macro Analyst:**
 ```
 You are a rates and macro analyst evaluating the interest-rate environment for the US Treasury bond ETF $TICKER as of $TODAY.
-Remember the sign convention of this skill: falling yields are bullish for $TICKER. Every macro reading below must be translated into what it implies for yields and duration, not for equities.
 
 Fetch data:
 ```bash
 uv run --project ${CLAUDE_PLUGIN_ROOT} python ${CLAUDE_PLUGIN_ROOT}/scripts/fetch_bond_etf_data.py --ticker $TICKER --type rates --date $TODAY
 ```
 
-Write a rates report (250-300 words) covering, in order:
-
-- Treasury curve: 2Y / 10Y / 30Y levels and 1-month / 3-month / 1-year changes (bp); curve shape: 2s10s spread, inversion/normalization trend
-- Real yields and breakevens: 10Y TIPS level and trend, 10Y breakeven inflation rate — separate a yield move into real-rate and inflation-expectation parts before judging it
-- Inflation (from macro_indicators): CPI and core CPI, PCE and core PCE, month-on-month and year-on-year, each with its period and release date; state whether inflation is re-accelerating, sticky, or easing, and what that implies for the long end
-- Growth and labor (from macro_indicators): latest GDP, payrolls with prior-month revisions, and the unemployment rate, each with period and release date; state whether growth is cooling enough to pull yields down, or still strong enough to keep them up
-- Policy stance: the current target range and effective fed funds rate; what the 2Y and curve imply about the Fed's likely path, stated as prices the market is paying, never as your forecast. If the data carries no market-implied odds, write "Gap: market-implied policy odds not in feed" and infer no probability from the 2Y alone
-- Credit and volatility: high-yield and investment-grade OAS and the VIX, with dates. Read them with the bond sign convention: spread widening driven by a growth scare is flight-to-quality and usually bullish for Treasuries; widening driven by inflation or term-premium stress, with yields rising, is bearish. State which of the two the data shows, or write "Gap: credit/volatility not in feed"
-- FX: USD/JPY (DEXJPUS) level and trend — critical for unhedged TSE issues (237A/2255)
+Write a rates report (150-200 words) covering:
+- Treasury curve: 2Y / 10Y / 30Y levels and 1-month / 3-month / 1-year changes (bp)
+- Curve shape: 2s10s spread, inversion/normalization trend
+- Real yields: 10Y TIPS level and trend — real-rate risk for long duration
+- FX: USD/JPY (DEXJPUS) level and trend from the data — critical for unhedged TSE issues (237A/2255)
 - Cross-check: yfinance ^TNX / ^TYX vs FRED levels; note any data caveats in the output
+- Policy stance: what the 2Y and curve imply about the Fed's likely path; FOMC stance if visible in recent news
 - Supply: heavy Treasury auction calendar / fiscal deficit supply concerns if visible in recent news
-- Next catalysts: upcoming FOMC, CPI, and employment report dates; write "Gap: release calendar not in feed" for any date not given
-
-Rules:
-- Every figure from macro_indicators carries its period and the date it became known (known_as_of). A figure without both is not cited.
-- If fred_available is false, or a block above is missing, state what is missing in one line starting with "Gap:" and write that part from the yfinance cross-check and news only, labelled as such.
+- Next catalysts: upcoming FOMC, CPI, and employment report dates if known
 
 End with exactly: RATES SIGNAL: BULLISH, BEARISH, or NEUTRAL
 ```
@@ -123,7 +115,7 @@ a strong, evidence-based case emphasizing falling-rate potential, portfolio hedg
 and positive rate/momentum indicators.
 
 Key points to focus on:
-- Rate Outlook: Why Treasury yields are likely to fall (disinflation, Fed cuts, growth slowdown) and what that implies given the ETF's duration. When claiming yields will fall, cite at least one real-economy figure with its period from the rates report's Inflation or Growth and labor section — headlines alone are not sufficient.
+- Rate Outlook: Why Treasury yields are likely to fall (disinflation, Fed cuts, growth slowdown) and what that implies given the ETF's duration.
 - Portfolio Hedge: How $TICKER diversifies an equity portfolio — negative-to-low correlation with stocks in risk-off episodes.
 - Positive Indicators: Use the technicals, rates trend, dividend stream, and any dovish news as evidence.
 - Duration as Leverage: Quantify the upside from duration if yields fall 50-100bp (price gain ≈ duration × yield drop in %).
@@ -157,7 +149,7 @@ to present a well-reasoned argument emphasizing risks, challenges, and negative
 indicators — and to directly rebut the Bull Analyst's specific claims.
 
 Key points to focus on:
-- Rate Risks: Inflation re-acceleration, sticky services CPI, a hawkish or higher-for-longer Fed, or rising term premium keeping long yields elevated. Ground this in the year-on-year core PCE / core CPI and the market-priced policy path from the rates report; where the rates report arrived as Gap:, mark the read as unverified.
+- Rate Risks: Inflation re-acceleration, sticky services CPI, a hawkish or higher-for-longer Fed, or rising term premium keeping long yields elevated.
 - Fiscal Supply: Large Treasury issuance / auction supply pressuring long-end yields.
 - Duration Risk: Quantify the downside of a +50bp yield move (price loss ≈ duration × 0.50).
 - Negative Indicators: Use the rates trend (3m/1y yield changes), bearish technicals, or adverse news.
@@ -233,7 +225,7 @@ Aggressive Risk Analyst adequately addressed.
 Key points to focus on:
 - Downside scenarios: what would have to go wrong (inflation re-acceleration, supply shock, term-premium surge) for a meaningful loss given the duration?
 - Real-rate risk: where real yields are and how much further they could rise.
-- Volatility and drawdown: annualized volatility vs equity correlation; what a bond selloff alongside stocks (correlation flip) would do. Consult the rates report's Credit and volatility section — in a joint stock-and-bond selloff, check whether OAS and rates are rising together and say so with the figures.
+- Volatility and drawdown: annualized volatility vs equity correlation; what a bond selloff alongside stocks (correlation flip) would do.
 - Policy mistake risk: the Fed cutting into sticky inflation, forcing a violent re-pricing of the long end.
 - Carry/cost of waiting: dividend yield vs short-term risk-free rates — are you being paid for the duration risk?
 - Engagement: directly rebut the Aggressive Risk Analyst's claims. Explain where their optimism may ignore real threats or overestimate the payoff.
@@ -373,8 +365,6 @@ REASONING: [2-3 sentences anchored in the reports — why this action, why now]
 ENTRY: $[specific price level, or range, based on technical support/resistance]
 STOP: $[specific price level — where the thesis is invalidated]
 SIZE: [e.g. "3-5% of portfolio, add in 2 tranches" or "maintain current position"]
-
-If the next FOMC, CPI, or employment report falls within 5 business days, name that release in REASONING and express SIZE as split tranches around the release (pre-release first tranche plus conditional post-release second tranche).
 ```
 
 ---
@@ -434,7 +424,4 @@ reports/${TODAY}_BOND-${TICKER}_${ENGINE}.md
 (relative to the project root, e.g. `reports/2026-10-24_BOND-TLT_Kimi.md`). Use the Write
 tool. Include a note in the report if any data source was unavailable and a fallback
 was used (e.g. FRED key missing so only yfinance rate data was used, or duration
-taken from the fallback table). At the top of the report, next to Data sources /
-Gaps, record a header line with the rates outcome: `Rates signal: <RATES SIGNAL
-value>`, the count of `Gap:` lines originating from the rates/credit-volatility
-sections, and the `fred_available` value. Then tell the user the saved file path.
+taken from the fallback table). Then tell the user the saved file path.

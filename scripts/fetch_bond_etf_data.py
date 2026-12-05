@@ -27,7 +27,6 @@ from dotenv import load_dotenv
 from market_data_utils import (
     compute_technicals,
     dump_json,
-    fetch_fred_macro,
     fetch_yahoo_news,
     make_indicator_summary,
     make_price_summary,
@@ -409,29 +408,10 @@ FRED_SERIES = {
     "T10Y2Y": "2s10s Curve",
     "DFII10": "10Y TIPS (real yield)",
     "DEXJPUS": "USD/JPY",
-    "DFEDTARU": "Fed target range upper",
-    "DFEDTARL": "Fed target range lower",
-    "DFF": "Effective fed funds rate",
-    "SOFR": "SOFR",
-    "T10YIE": "10Y breakeven inflation",
 }
 
-# Monthly/quarterly real-economy indicators plus credit/volatility use a
-# separate macro_indicators block (units and change semantics differ from
-# the bp-difference _changes() used for rates). Fetched via the shared
-# ALFRED helper in market_data_utils (vintage capped at the analysis date).
-MACRO_INDICATOR_IDS = [
-    "CPIAUCSL", "CPILFESL", "PCEPI", "PCEPILFE",
-    "GDPC1", "PAYEMS", "UNRATE", "CES0500000003",
-    "BAMLH0A0HYM2", "BAMLC0A0CM", "VIXCLS",
-    # T10Y2Y is already in FRED_SERIES, but including it here lets the
-    # shared helper record which 2s10s method was used (spread_2s10s).
-    "T10Y2Y",
-]
 
-
-def _fred_series(series_id: str, limit: int = 400,
-                 realtime_end: str | None = None) -> list[tuple[str, float]]:
+def _fred_series(series_id: str, limit: int = 400) -> list[tuple[str, float]]:
     if not FRED_API_KEY:
         return []
     params = {
@@ -441,18 +421,6 @@ def _fred_series(series_id: str, limit: int = 400,
         "sort_order": "desc",
         "limit": limit,
     }
-    if realtime_end:
-        # ALFRED vintage cap: only values published on/before the analysis
-        # date are returned (no look-ahead). realtime_start must accompany
-        # realtime_end or FRED rejects the request (vintage-date cap).
-        from datetime import datetime as _dt
-        params["realtime_end"] = realtime_end
-        try:
-            params["realtime_start"] = (
-                _dt.fromisoformat(realtime_end).date() - timedelta(days=800)
-            ).isoformat()
-        except Exception:
-            pass
     try:
         resp = requests.get(FRED_BASE, params=params, timeout=30)
         resp.raise_for_status()
@@ -524,16 +492,13 @@ def fetch_rates(ticker: str, as_of: date) -> dict:
     fred_ok = bool(FRED_API_KEY)
     if FRED_API_KEY:
         for sid, label in FRED_SERIES.items():
-            series = _fred_series(sid, realtime_end=as_of.isoformat())
+            series = _fred_series(sid)
             if not series:
                 fred_ok = False
                 continue
             fred[sid] = {"label": label, **_changes(series)}
     if not fred:
         fred_ok = False
-    macro_indicators = fetch_fred_macro(
-        FRED_API_KEY, realtime_end=as_of.isoformat(),
-        series_ids=MACRO_INDICATOR_IDS)
 
     curve_shape = None
     if fred.get("DGS2") and fred.get("DGS10"):
@@ -552,7 +517,6 @@ def fetch_rates(ticker: str, as_of: date) -> dict:
             "Set FRED_API_KEY in .env for Treasury curve data."
         ),
         "curve_shape": curve_shape if fred_ok else None,
-        "macro_indicators": macro_indicators,
         "yahoo_crosscheck": {
             "us10y_tnx": _yf_yield_latest("^TNX"),
             "us30y_tyx": _yf_yield_latest("^TYX"),
