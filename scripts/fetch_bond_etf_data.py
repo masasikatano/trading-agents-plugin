@@ -20,26 +20,30 @@ import sys
 from datetime import date, timedelta
 
 import pandas as pd
-import requests
 import yfinance as yf
 from dotenv import load_dotenv
 
 from market_data_utils import (
+    annualized_volatility as _annualized_volatility,
     compute_technicals,
+    display_tse_ticker as display_ticker,
     dump_json,
     fetch_fred_macro,
     fetch_yahoo_news,
+    fred_bp_changes,
+    fred_level_series,
     make_indicator_summary,
     make_price_summary,
     normalize_yfinance_news,
     recent_closes,
+    resolve_tse_ticker,
     safe,
+    yf_history_range as _yf_history,
 )
 
 load_dotenv()
 
 FRED_API_KEY = os.getenv("FRED_API_KEY", "").strip()
-FRED_BASE = "https://api.stlouisfed.org/fred/series/observations"
 
 # Static issuer facts for tickers yfinance does not cover well (esp. TSE issues).
 # Values are approximate — verify against the issuer factsheet before sizing.
@@ -78,16 +82,8 @@ def resolve_ticker(ticker: str) -> str:
 
     Accepts "237A" or "237A.T" (likewise 2255); US tickers pass through.
     """
-    t = (ticker or "").strip().upper()
-    if t in JP_TSE_TICKER_MAP:
-        return JP_TSE_TICKER_MAP[t]
-    return t
+    return resolve_tse_ticker(ticker, JP_TSE_TICKER_MAP)
 
-
-def display_ticker(ticker: str) -> str:
-    """Bare ticker for reports (strip the .T suffix, e.g. 237A.T -> 237A)."""
-    t = (ticker or "").strip().upper()
-    return t[:-2] if t.endswith(".T") else t
 
 NEWS_KEYWORDS = [
     "treasury", "yield", "yields", "bond", "bonds", "fed", "fomc",
@@ -98,27 +94,9 @@ NEWS_KEYWORDS = [
 ]
 
 
-def _yf_history(ticker: str, start: date, end: date) -> pd.DataFrame:
-    try:
-        hist = yf.Ticker(ticker).history(start=start.isoformat(), end=end.isoformat())
-    except Exception:
-        return pd.DataFrame()
-    if hist.empty:
-        return pd.DataFrame()
-    hist.index = pd.to_datetime(hist.index).tz_localize(None)
-    return hist
-
-
 # ---------------------------------------------------------------------------
 # Technical
 # ---------------------------------------------------------------------------
-
-def _annualized_volatility(close: pd.Series, window: int = 60) -> float | None:
-    rets = close.pct_change().dropna()
-    if len(rets) < 20:
-        return None
-    return safe(rets.tail(window).std() * math.sqrt(252) * 100)
-
 
 def _correlation_with_spx(ticker_hist: pd.DataFrame, as_of: date, window: int = 60) -> float | None:
     try:
@@ -432,71 +410,15 @@ MACRO_INDICATOR_IDS = [
 
 def _fred_series(series_id: str, limit: int = 400,
                  realtime_end: str | None = None) -> list[tuple[str, float]]:
+    # Shared ALFRED fetch (vintage-capped, newest vintage wins per period).
     if not FRED_API_KEY:
         return []
-    params = {
-        "series_id": series_id,
-        "api_key": FRED_API_KEY,
-        "file_type": "json",
-        "sort_order": "desc",
-        "limit": limit,
-    }
-    if realtime_end:
-        # ALFRED vintage cap: only values published on/before the analysis
-        # date are returned (no look-ahead). realtime_start must accompany
-        # realtime_end or FRED rejects the request (vintage-date cap).
-        from datetime import datetime as _dt
-        params["realtime_end"] = realtime_end
-        try:
-            params["realtime_start"] = (
-                _dt.fromisoformat(realtime_end).date() - timedelta(days=800)
-            ).isoformat()
-        except Exception:
-            pass
-    try:
-        resp = requests.get(FRED_BASE, params=params, timeout=30)
-        resp.raise_for_status()
-        obs = resp.json().get("observations", [])
-    except Exception:
-        return []
-    out = []
-    for o in obs:
-        v = o.get("value")
-        if v in (".", "", None):
-            continue
-        try:
-            out.append((o.get("date"), float(v)))
-        except (TypeError, ValueError):
-            continue
-    return out
+    return fred_level_series(FRED_API_KEY, series_id, realtime_end,
+                             limit=limit)
 
 
 def _changes(pairs: list[tuple[str, float]]) -> dict:
-    if not pairs:
-        return {}
-    latest_date, latest = pairs[0]
-
-    def _lookback(days: int) -> float | None:
-        from datetime import datetime as _dt
-        try:
-            ref = _dt.fromisoformat(latest_date).date() - timedelta(days=days)
-        except Exception:
-            return None
-        for d, v in pairs:  # newest first
-            try:
-                if _dt.fromisoformat(d).date() <= ref:
-                    return safe((latest - v) * 100)  # pp -> bp
-            except Exception:
-                continue
-        return None
-
-    return {
-        "latest": safe(latest),
-        "date": latest_date,
-        "change_1m_bp": _lookback(30),
-        "change_3m_bp": _lookback(91),
-        "change_1y_bp": _lookback(365),
-    }
+    return fred_bp_changes(pairs)
 
 
 def _yf_yield_latest(ticker: str, scale: float = 1.0) -> dict:

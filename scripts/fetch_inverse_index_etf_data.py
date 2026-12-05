@@ -28,25 +28,29 @@ import yfinance as yf
 from dotenv import load_dotenv
 
 from market_data_utils import (
+    ETF_LIGHT_SERIES as LIGHT_SERIES,
+    annualized_volatility as _annualized_volatility,
     compute_technicals,
+    display_tse_ticker as display_ticker,
     dump_json,
     fetch_fred_macro,
     fetch_yahoo_news,
     make_indicator_summary,
     make_price_summary,
+    matched_news_keywords,
     normalize_yfinance_news,
+    price_lookback_pcts,
+    rank_news_items,
     recent_closes,
+    resolve_tse_ticker as resolve_ticker,
     safe,
+    yf_history_first as _yf_history_first,
+    yf_history_range as _yf_history,
 )
 
 load_dotenv()
 
 FRED_API_KEY = os.getenv("FRED_API_KEY", "").strip()
-
-# Regime-detection subset: rates/curve/vol/credit + latest inflation/labor.
-LIGHT_SERIES = ["DGS2", "DGS10", "T10Y2Y", "T10YIE", "DFII10", "VIXCLS",
-                "BAMLH0A0HYM2", "BAMLC0A0CM",
-                "CPIAUCSL", "CPILFESL", "UNRATE", "PAYEMS"]
 
 # Static facts — expense_ratio is tax-inclusive, verified 2026-11-22 against
 # JPX official docs (leveraged-inverse files). Re-verify if the issuer revises fees.
@@ -74,56 +78,10 @@ ETF_STATIC_FACTS = {
 UNDERLYING_YF = {"N225": ["^N225"], "TOPIX": ["^TOPX", "1306.T", "1305.T"]}
 
 
-def _yf_history_first(symbols: list[str], start: date, end: date) -> tuple[str, pd.DataFrame]:
-    for sym in symbols:
-        hist = _yf_history(sym, start, end)
-        if not hist.empty and "Close" in hist.columns and not hist["Close"].dropna().empty:
-            return sym, hist
-    return symbols[0], pd.DataFrame()
-
 NEWS_KEYWORDS = [
     "日経平均", "TOPIX", "トピックス", "ベア", "インバース",
     "nikkei", "topix", "bear market", "selloff", "日銀", "利上げ",
 ]
-
-
-def resolve_ticker(ticker: str) -> str:
-    """Map a user-supplied ticker to the yfinance symbol."""
-    t = (ticker or "").strip().upper()
-    if t.endswith(".T"):
-        return t
-    if t.startswith("TYO:"):
-        t = t[4:]
-    if t.isdigit():
-        return f"{t}.T"
-    return t
-
-
-def display_ticker(ticker: str) -> str:
-    t = (ticker or "").strip().upper()
-    if t.endswith(".T"):
-        t = t[:-2]
-    if t.startswith("TYO:"):
-        t = t[4:]
-    return t
-
-
-def _yf_history(ticker: str, start: date, end: date) -> pd.DataFrame:
-    try:
-        hist = yf.Ticker(ticker).history(start=start.isoformat(), end=end.isoformat())
-    except Exception:
-        return pd.DataFrame()
-    if hist.empty:
-        return pd.DataFrame()
-    hist.index = pd.to_datetime(hist.index).tz_localize(None)
-    return hist
-
-
-def _annualized_volatility(close: pd.Series, window: int = 60) -> float | None:
-    rets = close.pct_change().dropna()
-    if len(rets) < 20:
-        return None
-    return safe(rets.tail(window).std() * math.sqrt(252) * 100)
 
 
 def fetch_technical(ticker: str, as_of: date) -> dict:
@@ -281,9 +239,8 @@ def fetch_news(ticker: str, as_of: date) -> dict:
         for q in fallback_queries:
             for item in normalize_yfinance_news(fetch_yahoo_news(q, count=10)):
                 seen[item.get("link") or item.get("title")] = item
-    items = list(seen.values())[:15]
-    kw = [k for k in NEWS_KEYWORDS if any(
-        k.lower() in ((i.get("title") or "") + (i.get("summary") or "")).lower() for i in items)]
+    items = rank_news_items(list(seen.values()), bare, NEWS_KEYWORDS)
+    kw = matched_news_keywords(items, NEWS_KEYWORDS)
     return {
         "ticker": bare,
         "as_of": as_of.isoformat(),
@@ -310,8 +267,7 @@ def fetch_macro(as_of: date) -> dict:
         out[name] = {
             "last": safe(c.iloc[-1]),
             "last_day": c.index[-1].date().isoformat(),
-            "vs_20d_pct": safe((c.iloc[-1] / c.iloc[-21] - 1) * 100) if len(c) > 21 else None,
-            "vs_60d_pct": safe((c.iloc[-1] / c.iloc[-61] - 1) * 100) if len(c) > 61 else None,
+            **price_lookback_pcts(c),
         }
     out["note"] = ("インバースETFの買いシグナルは、原指数の下落・リスクオフ局面と表裏一体。"
                    "日経平均のトレンド転換（上昇再開）はETFの売りシグナルになる。")

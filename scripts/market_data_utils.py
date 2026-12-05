@@ -175,6 +175,150 @@ def dump_json(obj, indent=2):
 
 
 # ---------------------------------------------------------------------------
+# Shared ETF fetcher parts (TSE-listed ETF scripts + bond-etf-analysis)
+# ---------------------------------------------------------------------------
+
+def resolve_tse_ticker(ticker: str, extra_map: dict | None = None) -> str:
+    """Map a user-supplied ticker to the yfinance symbol.
+
+    Bare numeric tickers gain a `.T` suffix; `TYO:` prefixes are stripped.
+    Alphanumeric TSE codes (e.g. 237A) need an explicit entry in extra_map.
+    """
+    t = (ticker or "").strip().upper()
+    if extra_map and t in extra_map:
+        return extra_map[t]
+    if t.endswith(".T"):
+        return t
+    if t.startswith("TYO:"):
+        t = t[4:]
+    if t.isdigit():
+        return f"{t}.T"
+    return t
+
+
+def display_tse_ticker(ticker: str) -> str:
+    """Bare ticker for reports (strip `.T` / `TYO:`, e.g. 237A.T -> 237A)."""
+    t = (ticker or "").strip().upper()
+    if t.endswith(".T"):
+        t = t[:-2]
+    if t.startswith("TYO:"):
+        t = t[4:]
+    return t
+
+
+def yf_history_range(ticker: str, start, end) -> "pd.DataFrame":
+    """yfinance OHLCV history with a tz-naive index; empty frame on failure."""
+    try:
+        hist = yf.Ticker(ticker).history(start=start.isoformat(),
+                                         end=end.isoformat())
+    except Exception:
+        return pd.DataFrame()
+    if hist.empty:
+        return pd.DataFrame()
+    hist.index = pd.to_datetime(hist.index).tz_localize(None)
+    return hist
+
+
+def yf_history_first(symbols: list, start, end) -> tuple:
+    """First symbol with usable Close history (proxy fallback support)."""
+    for sym in symbols:
+        hist = yf_history_range(sym, start, end)
+        if not hist.empty and "Close" in hist.columns \
+                and not hist["Close"].dropna().empty:
+            return sym, hist
+    return symbols[0], pd.DataFrame()
+
+
+def annualized_volatility(close: "pd.Series", window: int = 60):
+    """Annualized volatility (%) over a rolling window of daily returns."""
+    rets = close.pct_change().dropna()
+    if len(rets) < 20:
+        return None
+    return safe(rets.tail(window).std() * math.sqrt(252) * 100)
+
+
+def price_lookback_pcts(close: "pd.Series") -> dict:
+    """20-day / 60-day return (%) vs the latest close (ETF macro blocks)."""
+    if close is None or len(close) == 0:
+        return {"vs_20d_pct": None, "vs_60d_pct": None}
+    last = float(close.iloc[-1])
+    out = {}
+    for key, n in (("vs_20d_pct", 21), ("vs_60d_pct", 61)):
+        out[key] = safe((last / float(close.iloc[-n]) - 1) * 100) \
+            if len(close) > n and float(close.iloc[-n]) else None
+    return out
+
+
+def rank_news_items(items: list, bare: str, keywords: list,
+                    limit: int = 15) -> list:
+    """Rank news so the ETF's own stories and keyword hits come first.
+
+    Score is `(direct, hits)`: title contains the bare ticker, then the
+    number of keyword hits. Stable for scoreless items (keeps query order).
+    """
+    def _relevance(item) -> tuple:
+        text = ((item.get("title") or "") + " "
+                + (item.get("summary") or "")).lower()
+        hits = sum(1 for k in keywords if k.lower() in text)
+        direct = 1 if bare in (item.get("title") or "") else 0
+        return (direct, hits)
+
+    return sorted(items, key=_relevance, reverse=True)[:limit]
+
+
+def matched_news_keywords(items: list, keywords: list) -> list:
+    """Keywords appearing anywhere in the selected news items."""
+    return [k for k in keywords if any(
+        k.lower() in ((i.get("title") or "") + (i.get("summary") or ""))
+        .lower() for i in items)]
+
+
+# Regime-detection subset for inverse/leverage ETF macro blocks.
+ETF_LIGHT_SERIES = ["DGS2", "DGS10", "T10Y2Y", "T10YIE", "DFII10", "VIXCLS",
+                    "BAMLH0A0HYM2", "BAMLC0A0CM",
+                    "CPIAUCSL", "CPILFESL", "UNRATE", "PAYEMS"]
+
+
+def fred_level_series(api_key, series_id: str, realtime_end=None,
+                      limit: int = 400) -> list:
+    """ALFRED level series as [(date, value)] newest-first (bond `fred` block).
+
+    Dedupe rule matches `_fred_observations`: newest vintage wins per period.
+    """
+    obs = _fred_observations(series_id, api_key, realtime_end, limit=limit)
+    return [(o["date"], o["value"]) for o in obs]
+
+
+def fred_bp_changes(pairs: list) -> dict:
+    """Level + 1m/3m/1y bp changes from a `fred_level_series` result."""
+    if not pairs:
+        return {}
+    latest_date, latest = pairs[0]
+
+    def _lookback(days: int):
+        from datetime import datetime as _dt
+        try:
+            ref = _dt.fromisoformat(latest_date).date() - _timedelta(days=days)
+        except Exception:
+            return None
+        for d, v in pairs:  # newest first
+            try:
+                if _dt.fromisoformat(d).date() <= ref:
+                    return safe((latest - v) * 100)  # pp -> bp
+            except Exception:
+                continue
+        return None
+
+    return {
+        "latest": safe(latest),
+        "date": latest_date,
+        "change_1m_bp": _lookback(30),
+        "change_3m_bp": _lookback(91),
+        "change_1y_bp": _lookback(365),
+    }
+
+
+# ---------------------------------------------------------------------------
 # FRED macro indicators (shared by bond / US / inverse / JP skills)
 #
 # Every figure carries its reference period and the date it became known
