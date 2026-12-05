@@ -6,14 +6,18 @@ Usage:
   python scripts/fetch_us_market_data.py --ticker NVDA --type fundamentals --date 2026-05-02
 """
 import argparse
+import os
 import sys
 from datetime import date, timedelta
 
 import yfinance as yf
+from dotenv import load_dotenv
 
 from market_data_utils import (
     compute_technicals,
     dump_json,
+    fetch_fred_macro,
+    fetch_next_releases,
     fetch_yahoo_news,
     make_indicator_summary,
     make_price_summary,
@@ -22,6 +26,10 @@ from market_data_utils import (
     safe,
     statement_to_dict,
 )
+
+load_dotenv()
+
+FRED_API_KEY = os.getenv("FRED_API_KEY", "").strip()
 
 
 def fetch_technical(ticker: str, as_of: date) -> dict:
@@ -141,11 +149,25 @@ def fetch_macro(as_of: date) -> dict:
         except Exception:
             continue
 
+    # Shared US macro indicators (ALFRED vintage capped at the analysis
+    # date). Empty + warning when FRED_API_KEY is missing.
+    fred_indicators = fetch_fred_macro(
+        FRED_API_KEY, realtime_end=as_of.isoformat())
+
+    # Release calendar: FOMC has no FRED release, so FOMC dates always stay
+    # a prompt-side Gap:. Keys with no upcoming date posted are omitted.
+    next_releases = fetch_next_releases(
+        FRED_API_KEY, as_of=as_of.isoformat())
+
     return {
         "as_of": as_of.isoformat(),
         "macro_news_count": len(items),
         "items": items[:20],
         "macro_prices": macro_prices,
+        "fred_indicators": fred_indicators,
+        "fred_available": fred_indicators.get("fred_available", False),
+        "fred_warning": fred_indicators.get("fred_warning"),
+        "next_releases": next_releases,
     }
 
 
