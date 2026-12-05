@@ -175,6 +175,232 @@ def dump_json(obj, indent=2):
 
 
 # ---------------------------------------------------------------------------
+# Generic TSE-listed ETF fetchers (inverse / leverage skills share these)
+#
+# Per-skill config (static facts, keywords, query tables, notes) stays in
+# each script; only the analysis logic is shared here.
+# ---------------------------------------------------------------------------
+
+def etf_technical(ticker: str, as_of, *, note: str,
+                  history_days: int = 520) -> dict:
+    """Technical block shared by the TSE-listed ETF fetchers."""
+    from datetime import timedelta as _td
+    yf_ticker = display_tse_ticker(ticker)
+    end = as_of + _td(days=1)
+    start = as_of - _td(days=history_days)
+    hist = yf_history_range(resolve_tse_ticker(ticker), start, end)
+    if hist.empty or "Close" not in hist.columns:
+        return {"error": f"No price data for {ticker}"}
+    hist = hist.dropna(subset=["Close"])
+    indicators = compute_technicals(hist)
+    close = hist["Close"]
+    hi_52 = safe(close.tail(252).max())
+    lo_52 = safe(close.tail(252).min())
+    last = safe(close.iloc[-1])
+    return {
+        "ticker": yf_ticker,
+        "as_of": as_of.isoformat(),
+        "last_trading_day": close.index[-1].date().isoformat(),
+        "price": make_price_summary(close),
+        "indicators": make_indicator_summary(indicators),
+        "recent_closes": recent_closes(close),
+        "range_52w": {"high": hi_52, "low": lo_52,
+                      "off_high_pct": safe((last / hi_52 - 1) * 100) if last and hi_52 else None,
+                      "off_low_pct": safe((last / lo_52 - 1) * 100) if last and lo_52 else None},
+        "annualized_volatility_pct": annualized_volatility(close),
+        "note": note,
+    }
+
+
+def etf_underlying(ticker: str, as_of, *, static_facts: dict,
+                   underlying_yf: dict, default_key: str,
+                   default_symbols: list) -> dict:
+    """Underlying-index trend + 20-day tracking check vs the ETF."""
+    from datetime import timedelta as _td
+    bare = display_tse_ticker(ticker)
+    facts = (static_facts or {}).get(bare, {})
+    underlying = facts.get("underlying", default_key)
+    leverage = facts.get("leverage")
+    u_symbols = underlying_yf.get(underlying) or list(default_symbols)
+    end = as_of + _td(days=1)
+    start = as_of - _td(days=520)
+    u_ticker, u_hist = yf_history_first(u_symbols, start, end)
+    e_hist = yf_history_range(resolve_tse_ticker(ticker), start, end)
+    out: dict = {
+        "ticker": bare,
+        "as_of": as_of.isoformat(),
+        "underlying": underlying,
+        "underlying_yf": u_ticker,
+        "leverage": leverage,
+    }
+    if u_ticker != u_symbols[0]:
+        out["underlying_proxy_note"] = (
+            f"指数シンボル {u_symbols[0]} が取得できないため {u_ticker} をプロキシに使用（ETF分配・コスト分の誤差あり）")
+    if u_hist.empty:
+        out["error"] = f"No underlying data for {u_ticker}"
+        return out
+    u_close = u_hist["Close"].dropna()
+    out["underlying_price"] = make_price_summary(u_close)
+    if "Volume" in u_hist.columns:
+        vol = u_hist["Volume"].dropna()
+        if not vol.empty:
+            out["underlying_price"]["volume_last"] = safe(vol.iloc[-1])
+            out["underlying_price"]["volume_avg_20"] = safe(vol.tail(20).mean())
+    out["underlying_indicators"] = make_indicator_summary(compute_technicals(u_hist))
+    out["underlying_recent_closes"] = recent_closes(u_close)
+    out["underlying_trend"] = {
+        "vs_20d_pct": safe((u_close.iloc[-1] / u_close.iloc[-21] - 1) * 100) if len(u_close) > 21 else None,
+        "vs_60d_pct": safe((u_close.iloc[-1] / u_close.iloc[-61] - 1) * 100) if len(u_close) > 61 else None,
+    }
+    # Tracking check: compare ETF 20-day return vs leverage * underlying 20-day return.
+    if not e_hist.empty and leverage:
+        e_close = e_hist["Close"].dropna()
+        common = u_close.index.intersection(e_close.index)
+        if len(common) > 21:
+            u_ret = u_close.loc[common].iloc[-1] / u_close.loc[common].iloc[-21] - 1
+            e_ret = e_close.loc[common].iloc[-1] / e_close.loc[common].iloc[-21] - 1
+            out["tracking_20d"] = {
+                "underlying_ret_pct": safe(u_ret * 100),
+                "etf_ret_pct": safe(e_ret * 100),
+                "expected_etf_ret_pct": safe(u_ret * leverage * 100),
+                "deviation_pp": safe((e_ret - u_ret * leverage) * 100),
+                "note": "乖離が大きい場合は減価・コスト・分配の影響。マイナス方向への乖離蓄積は長期保有の不利を示す。",
+            }
+    return out
+
+
+def etf_cost(ticker: str, as_of, *, static_facts: dict,
+             decay_notes: dict) -> dict:
+    """Structural cost view: expense, leverage decay warning, distributions."""
+    from datetime import date as _d
+    from datetime import timedelta as _td
+    bare = display_tse_ticker(ticker)
+    facts = (static_facts or {}).get(bare)
+    out: dict = {"ticker": bare, "as_of": as_of.isoformat()}
+    if facts:
+        out["static_facts"] = {**facts, "note": "信託報酬は税込・JPX公表資料で確認済み（expense_verified参照）"}
+    try:
+        info = yf.Ticker(resolve_tse_ticker(ticker)).info or {}
+    except Exception:
+        info = {}
+    fallback_expense = (facts or {}).get("expense_ratio")
+    if info.get("annualReportExpenseRatio") is not None:
+        out["expense_ratio_pct"] = info.get("annualReportExpenseRatio")
+        out["expense_ratio_source"] = "yfinance"
+    else:
+        out["expense_ratio_pct"] = fallback_expense
+        out["expense_ratio_source"] = "fallback_static"
+    out["aum"] = info.get("totalAssets")
+    # 気配は取得時点のスナップショット。過去基準日との比較ではなく目安として扱うこと。
+    bid, ask = safe(info.get("bid")), safe(info.get("ask"))
+    if bid and ask and ask > 0:
+        out["quote"] = {"bid": bid, "ask": ask,
+                        "spread_bps": safe((ask - bid) / ask * 10000),
+                        "bid_size": info.get("bidSize"), "ask_size": info.get("askSize"),
+                        "quote_status": "OK",
+                        "note": "取得時点のスナップショットであり、基準日時点の気配ではない"}
+    else:
+        out["quote"] = {"quote_status": "QUOTE_STALE",
+                        "note": "板情報なし — 指値運用前提。寄り付きの気配で確認すること。"}
+    e_hist = yf_history_range(resolve_tse_ticker(ticker),
+                              as_of - _td(days=10), as_of + _td(days=1))
+    price_last = safe(e_hist["Close"].dropna().iloc[-1]) if not e_hist.empty and "Close" in e_hist.columns and not e_hist["Close"].dropna().empty else None
+    out["price_last"] = price_last
+    # yfinance `info` は取得時点のスナップショットであり、過去基準日の比較には使えない。
+    # 基準日が直近(今日から3日以内)の場合のみ同日値として参照し、それ以外は評価外とする。
+    if (_d.today() - as_of).days <= 3:
+        prev_close = safe(info.get("previousClose"))
+        nav = safe(info.get("navPrice"))
+        stale = prev_close is not None and price_last is not None and abs(prev_close - price_last) / price_last > 0.02
+        out["nav_vs_price"] = {"previousClose": prev_close,
+                               "nav": nav,
+                               "price_last_history": price_last,
+                               "stale": stale,
+                               "nav_status": "STALE_OR_MISSING" if (nav is None or stale) else "OK"}
+    else:
+        out["nav_vs_price"] = {"nav_status": "NOT_APPLICABLE",
+                               "note": ("プレミアム/ディスカウントは日次NAV時系列が無料ソースにないため評価外。"
+                                        "寄り付きの気配で確認すること。")}
+    out["yield_ttm_pct"] = safe((info.get("trailingAnnualDividendYield") or 0) * 100)
+    leverage = (facts or {}).get("leverage")
+    if leverage in (decay_notes or {}):
+        out["decay_warning"] = decay_notes[leverage]
+    return out
+
+
+def etf_news(ticker: str, as_of, *, static_facts: dict, default_key: str,
+             news_queries: dict, news_fallbacks: dict, keywords: list,
+             coverage_note: str) -> dict:
+    """News block: per-underlying queries, ranked selection, keyword hits."""
+    bare = display_tse_ticker(ticker)
+    facts = (static_facts or {}).get(bare, {})
+    key = facts.get("underlying", default_key)
+    queries = [q.format(bare=bare) for q in news_queries[key][0]]
+    fallback_queries = news_fallbacks.get(key, [])
+    seen: dict = {}
+    for q in queries:
+        for item in normalize_yfinance_news(fetch_yahoo_news(q, count=10)):
+            seen[item.get("link") or item.get("title")] = item
+    if not seen:
+        for q in fallback_queries:
+            for item in normalize_yfinance_news(fetch_yahoo_news(q, count=10)):
+                seen[item.get("link") or item.get("title")] = item
+    items = rank_news_items(list(seen.values()), bare, keywords)
+    kw = matched_news_keywords(items, keywords)
+    return {
+        "ticker": bare,
+        "as_of": as_of.isoformat(),
+        "status": "OK" if items else "NO_COVERAGE",
+        "news": items,
+        "direct_coverage_count": sum(1 for i in items if bare in (i.get("title") or "")),
+        "matched_keywords": kw,
+        "coverage_note": coverage_note,
+    }
+
+
+def etf_macro_prices(as_of, symbols: list, *, days: int = 120) -> dict:
+    """Price snapshot block shared by the ETF macro fetchers."""
+    from datetime import timedelta as _td
+    end = as_of + _td(days=1)
+    start = as_of - _td(days=days)
+    out: dict = {"as_of": as_of.isoformat()}
+    for name, syms in symbols:
+        sym, h = yf_history_first(syms, start, end)
+        if h.empty:
+            out[name] = {"error": f"No data for {sym}"}
+            continue
+        c = h["Close"].dropna()
+        out[name] = {
+            "last": safe(c.iloc[-1]),
+            "last_day": c.index[-1].date().isoformat(),
+            **price_lookback_pcts(c),
+        }
+    return out
+
+
+def etf_main(argv, *, technical, underlying, cost, news, macro) -> int:
+    """CLI entry point shared by the TSE-listed ETF fetchers.
+
+    Fetchers take (ticker, as_of); macro takes (as_of) and is adapted
+    by each script with a lambda.
+    """
+    import argparse
+    import sys
+    from datetime import date as _d
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ticker", required=True)
+    ap.add_argument("--type", required=True,
+                    choices=["technical", "underlying", "cost", "news", "macro"])
+    ap.add_argument("--date", required=True)
+    args = ap.parse_args(argv)
+    as_of = _d.fromisoformat(args.date)
+    fetchers = {"technical": technical, "underlying": underlying,
+                "cost": cost, "news": news, "macro": macro}
+    print(dump_json(fetchers[args.type](args.ticker, as_of)))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Shared ETF fetcher parts (TSE-listed ETF scripts + bond-etf-analysis)
 # ---------------------------------------------------------------------------
 
