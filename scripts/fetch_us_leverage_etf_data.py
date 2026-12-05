@@ -97,7 +97,7 @@ TECHNICAL_NOTE = 'レバレッジ型（+2x）のためETF価格は原指数と�
 
 DECAY_NOTES = {2: '日次2倍リバランス型はボックス相場で減価する。原指数が往って来いでもETF価格は目減りするため、長期保有には向かず、トレンド発生局面での順張り・短期〜中期保有が前提。'}
 
-NEWS_QUERIES = {'NASDAQ100': (['^NDX', 'QQQ', '{bare}.T'], None), 'SP500': (['^GSPC', 'SPY', '{bare}.T'], None)}
+NEWS_QUERIES = {'NASDAQ100': ['^NDX', 'QQQ', '{bare}.T'], 'SP500': ['^GSPC', 'SPY', '{bare}.T']}
 
 NEWS_FALLBACKS = {'NASDAQ100': ['NASDAQ 100', 'QQQ'], 'SP500': ['S&P 500', 'SPY']}
 

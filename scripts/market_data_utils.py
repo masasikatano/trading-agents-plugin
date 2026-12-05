@@ -335,7 +335,10 @@ def etf_news(ticker: str, as_of, *, static_facts: dict, default_key: str,
     bare = display_tse_ticker(ticker)
     facts = (static_facts or {}).get(bare, {})
     key = facts.get("underlying", default_key)
-    queries = [q.format(bare=bare) for q in news_queries[key][0]]
+    # Unknown underlying falls back to the default key's queries instead
+    # of raising KeyError (the old per-script else-branch behaviour).
+    queries = [q.format(bare=bare)
+               for q in news_queries.get(key, news_queries[default_key])]
     fallback_queries = news_fallbacks.get(key, [])
     seen: dict = {}
     for q in queries:
