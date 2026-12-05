@@ -26,8 +26,10 @@ import yfinance as yf
 from dotenv import load_dotenv
 
 from market_data_utils import (
+    JP_MACRO_SERIES,
     compute_technicals,
     dump_json,
+    fetch_fred_macro,
     fetch_yahoo_news,
     make_indicator_summary,
     make_price_summary,
@@ -588,6 +590,15 @@ def fetch_macro(as_of: date) -> dict:
         # NOTE: fred_policy_rate (IRSTCB01JPM156N) was removed because the series
         # stopped updating in 2023-12.  Use boj_policy_rate as the primary policy
         # rate and fred_call_rate only if you explicitly need interbank call money.
+        # US macro (full 21-series block, ALFRED vintage capped) + Japanese
+        # real-economy indicators (only probed-usable series; JPNCPIALLMINMEI
+        # is discontinued and intentionally absent).
+        "us_macro": fetch_fred_macro(
+            FRED_API_KEY, realtime_end=as_of.isoformat()),
+        "jp_indicators": fetch_fred_macro(
+            FRED_API_KEY, realtime_end=as_of.isoformat(),
+            series_ids=list(JP_MACRO_SERIES),
+            series_defs=JP_MACRO_SERIES),
     }
     return result
 
