@@ -91,11 +91,12 @@ uv run --project ${CLAUDE_PLUGIN_ROOT} python ${CLAUDE_PLUGIN_ROOT}/scripts/fetc
 uv run --project ${CLAUDE_PLUGIN_ROOT} python ${CLAUDE_PLUGIN_ROOT}/scripts/fetch_us_inverse_etf_data.py --ticker $TICKER --type macro --date $TODAY
 ```
 
-ニュース・マクロレポート（150〜200 語）を作成し、以下を含めてください:
+ニュース・マクロレポート（200〜250 語）を作成し、以下を含めてください:
 - 最も影響力のあるトップ 3 見出しと市場への含意（ETF自体の報道がなければ原指数・相場全体の見出しで代替し、その旨を明記）
 - 全体的なセンチメント: ポジティブ、ネガティブ、ミックス（株式市場に対するもの）
 - マクロ: NASDAQ100・S&P500、米10年債利回り、USD/JPY、原油の水準と変化
 - 時差ラグ: 東証上場のため前日の米国市場の動きを翌日に織り込む点に留意し、直近の米国先物・時間外の方向にも言及
+- レジーム判定（3〜5行）: macro_outlook のクレジット（HY OAS の水準と拡大／縮小）、ボラ（VIX）、カーブ（2s10s）、政策イベントリスク（次の FOMC / CPI がデータにある場合は日付、無い場合はその旨）を根拠に、現在のレジームを RISK-ON / RISK-OFF / NEUTRAL のどれかとして根拠付きで述べる。数値には period（または日付）を付ける。FRED が使えない場合は価格データのみで判定し、その旨を1行明記する。方向の読み替えは厳守: インバース系では RISK-OFF がETFの追い風であり、MACRO SIGNAL は市場全体に対する判定のまま変えない（シグナルの意味を反転させない）。
 - リスクオフ材料: 下落を正当化する金融政策・為替・地政学リスクの有無
 - 反発リスク: 相場反転を招きうる好材料（政策期待、米株高など）の有無
 

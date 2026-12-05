@@ -19,15 +19,18 @@ No API key required (yfinance only).
 """
 import argparse
 import math
+import os
 import sys
 from datetime import date, timedelta
 
 import pandas as pd
 import yfinance as yf
+from dotenv import load_dotenv
 
 from market_data_utils import (
     compute_technicals,
     dump_json,
+    fetch_fred_macro,
     fetch_yahoo_news,
     make_indicator_summary,
     make_price_summary,
@@ -35,6 +38,15 @@ from market_data_utils import (
     recent_closes,
     safe,
 )
+
+load_dotenv()
+
+FRED_API_KEY = os.getenv("FRED_API_KEY", "").strip()
+
+# Regime-detection subset: rates/curve/vol/credit + latest inflation/labor.
+LIGHT_SERIES = ["DGS2", "DGS10", "T10Y2Y", "T10YIE", "DFII10", "VIXCLS",
+                "BAMLH0A0HYM2", "BAMLC0A0CM",
+                "CPIAUCSL", "CPILFESL", "UNRATE", "PAYEMS"]
 
 # Static facts — expense_ratio is tax-inclusive, verified 2026-11-22 against
 # JPX official docs (leveraged-inverse files). Re-verify if the issuer revises fees.
@@ -312,6 +324,9 @@ def fetch_macro(as_of: date) -> dict:
         }
     out["note"] = ("インバースETFの買いシグナルは、原指数の下落・リスクオフ局面と表裏一体。"
                    "原指数のトレンド転換（上昇再開）はETFの売りシグナルになる。米国立会時間と東証の時差による織り込みラグに注意。")
+    # 軽量マクロ（レジーム判定用）。FREDキーなしでは縮退し、価格データのみで判定する。
+    out["macro_outlook"] = fetch_fred_macro(
+        FRED_API_KEY, realtime_end=as_of.isoformat(), series_ids=LIGHT_SERIES)
     return out
 
 
